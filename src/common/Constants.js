@@ -49,6 +49,7 @@ module.exports = {
     }
   },
   xboxLiveErrors: {
+    2148916222: 'Your account requires age verification or a pending verification prompt must be dismissed. Please sign in at https://www.xbox.com and complete or skip the age verification prompt.',
     2148916227: 'Your account was banned by Xbox for violating one or more Community Standards for Xbox and is unable to be used.',
     2148916229: 'Your account is currently restricted and your guardian has not given you permission to play online. Login to https://account.microsoft.com/family/ and have your guardian change your permissions.',
     2148916233: 'Your account currently does not have an Xbox profile. Please create one at https://signup.live.com/signup',
