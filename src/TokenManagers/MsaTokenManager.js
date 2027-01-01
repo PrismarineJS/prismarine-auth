@@ -1,5 +1,6 @@
 const msal = require('@azure/msal-node')
 const debug = require('debug')('prismarine-auth')
+const { toAbortError } = require('../common/Util')
 
 class MsaTokenManager {
   constructor (msalConfig, scopes, cache) {
@@ -106,17 +107,36 @@ class MsaTokenManager {
   }
 
   // Authenticate with device_code flow
-  async authDeviceCode (dataCallback) {
+  async authDeviceCode (dataCallback, signal) {
+    if (signal?.aborted) throw toAbortError(signal)
     const deviceCodeRequest = {
       deviceCodeCallback: (resp) => {
         debug('[msa] device_code response: ', resp)
         dataCallback(resp)
       },
-      scopes: this.scopes
+      scopes: this.scopes,
+      cancel: false
     }
 
     return new Promise((resolve, reject) => {
+      let settled = false
+      const onAbort = () => {
+        deviceCodeRequest.cancel = true
+        if (!settled) {
+          settled = true
+          reject(toAbortError(signal))
+        }
+      }
+      if (signal) {
+        if (signal.aborted) {
+          onAbort()
+          return
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
       this.msalApp.acquireTokenByDeviceCode(deviceCodeRequest).then((response) => {
+        signal?.removeEventListener('abort', onAbort)
+        if (settled) return
         debug('[msa] device_code resp', JSON.stringify(response))
         this.cache.getCached()
           .then(cached => {
@@ -124,9 +144,17 @@ class MsaTokenManager {
               cached.Account = { '': response.account }
               this.cache.setCachedPartial(cached)
             }
+            settled = true
             resolve(response)
           })
       }).catch((error) => {
+        signal?.removeEventListener('abort', onAbort)
+        if (settled) return
+        settled = true
+        if (signal?.aborted) {
+          reject(toAbortError(signal))
+          return
+        }
         console.warn('[msa] Error getting device code. Ensure your supplied `authTitle` token (or clientId in your supplied MSAL config) is valid and that it has permission to do non-interactive code based auth.')
         console.debug(JSON.stringify(error))
         reject(error)

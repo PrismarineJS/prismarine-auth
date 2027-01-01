@@ -54,4 +54,29 @@ function nextUUID () {
   return globalThis.crypto.randomUUID()
 }
 
-module.exports = { checkStatus, createHash, nextUUID }
+function toAbortError (signal) {
+  if (signal?.reason instanceof Error) return signal.reason
+  const err = new Error(signal?.reason ? String(signal.reason) : 'The operation was aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+function abortableDelay (ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(toAbortError(signal))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(toAbortError(signal))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+module.exports = { checkStatus, createHash, nextUUID, toAbortError, abortableDelay }
