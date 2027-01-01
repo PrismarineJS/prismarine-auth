@@ -1,7 +1,7 @@
 const debug = require('debug')('prismarine-auth')
 
 const { Endpoints } = require('../common/Constants')
-const { checkStatus } = require('../common/Util')
+const { checkStatus, toAbortError, abortableDelay } = require('../common/Util')
 
 class LiveTokenManager {
   constructor (clientId, scopes, cache, xboxSignInScreen) {
@@ -77,7 +77,8 @@ class LiveTokenManager {
     })
   }
 
-  async authDeviceCode (deviceCodeCallback) {
+  async authDeviceCode (deviceCodeCallback, signal) {
+    if (signal?.aborted) throw toAbortError(signal)
     const acquireTime = Date.now()
     const searchParams = new URLSearchParams({ scope: this.scopes, client_id: this.clientId, response_type: 'device_code' })
     if (this.xboxSignInScreen) searchParams.append('cmode', 'xbox')
@@ -87,7 +88,8 @@ class LiveTokenManager {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded'
       },
-      credentials: 'include' // This cookie handler does not work on node-fetch ...
+      credentials: 'include', // This cookie handler does not work on node-fetch ...
+      signal
     }
 
     debug('Requesting live device token', codeRequest)
@@ -116,7 +118,12 @@ class LiveTokenManager {
 
     this.polling = true
     while (this.polling && expireTime > Date.now()) {
-      await new Promise(resolve => setTimeout(resolve, res.interval * 1000))
+      try {
+        await abortableDelay(res.interval * 1000, signal)
+      } catch (err) {
+        this.polling = false
+        throw err
+      }
       try {
         const verifi = {
           method: 'post',
@@ -128,7 +135,8 @@ class LiveTokenManager {
             client_id: this.clientId,
             device_code: res.device_code,
             grant_type: 'urn:ietf:params:oauth:grant-type:device_code'
-          }).toString()
+          }).toString(),
+          signal
         }
 
         const token = await fetch(Endpoints.live.tokenRequest + '?client_id=' + this.clientId, verifi)
@@ -148,6 +156,10 @@ class LiveTokenManager {
         this.polling = false
         return { accessToken: token.access_token }
       } catch (e) {
+        if (signal?.aborted || e?.name === 'AbortError') {
+          this.polling = false
+          throw signal?.aborted ? toAbortError(signal) : e
+        }
         console.debug(e)
       }
     }

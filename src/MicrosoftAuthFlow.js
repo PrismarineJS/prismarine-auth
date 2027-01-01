@@ -4,7 +4,7 @@ const crypto = require('crypto')
 const debug = require('debug')('prismarine-auth')
 
 const Titles = require('./common/Titles')
-const { createHash } = require('./common/Util')
+const { createHash, toAbortError, abortableDelay } = require('./common/Util')
 const { Endpoints, msalConfig } = require('./common/Constants')
 const FileCache = require('./common/cache/FileCache')
 
@@ -16,11 +16,20 @@ const BedrockTokenManager = require('./TokenManagers/MinecraftBedrockTokenManage
 const PlayfabTokenManager = require('./TokenManagers/PlayfabTokenManager')
 const MinecraftServicesTokenManager = require('./TokenManagers/MinecraftBedrockServicesManager')
 
-async function retry (methodFn, beforeRetry, times) {
+async function retry (methodFn, beforeRetry, times, signal) {
   while (times--) {
+    if (signal?.aborted) throw toAbortError(signal)
     if (times !== 0) {
-      try { return await methodFn() } catch (e) { if (e instanceof URIError) { throw e } else { debug(e) } }
-      await new Promise(resolve => setTimeout(resolve, 2000))
+      try {
+        return await methodFn()
+      } catch (e) {
+        if (e instanceof URIError || signal?.aborted || e?.name === 'AbortError') {
+          throw e
+        } else {
+          debug(e)
+        }
+      }
+      await abortableDelay(2000, signal)
       await beforeRetry()
     } else {
       return await methodFn()
@@ -94,6 +103,7 @@ class MicrosoftAuthFlow {
   }
 
   async getMsaToken () {
+    if (this.options.signal?.aborted) throw toAbortError(this.options.signal)
     if (await this.msa.verifyTokens()) {
       debug('[msa] Using existing tokens')
       const { token } = await this.msa.getAccessToken()
@@ -104,7 +114,7 @@ class MicrosoftAuthFlow {
         if (this.codeCallback) return this.codeCallback(response)
         console.info('[msa] First time signing in. Please authenticate now:')
         console.info(response.message)
-      })
+      }, this.options.signal)
 
       if (ret.account) {
         console.info(`[msa] Signed in as ${ret.account.username}`)
@@ -172,7 +182,7 @@ class MicrosoftAuthFlow {
 
       const xsts = await this.xbl.getXSTSToken({ userToken: ut, deviceToken: dt, titleToken: tt }, options)
       return xsts
-    }, () => { this.msa.forceRefresh = true }, 2)
+    }, () => { this.msa.forceRefresh = true }, 2, this.options.signal)
   }
 
   async getMinecraftJavaToken (options = {}) {
@@ -187,7 +197,7 @@ class MicrosoftAuthFlow {
         const xsts = await this.getXboxToken(Endpoints.minecraftJava.XSTSRelyingParty)
         debug('[xbl] xsts data', xsts)
         response.token = await this.mca.getAccessToken(xsts)
-      }, () => { this.xbl.forceRefresh = true }, 2)
+      }, () => { this.xbl.forceRefresh = true }, 2, this.options.signal)
     }
 
     if (options.fetchEntitlements) {
@@ -226,7 +236,7 @@ class MicrosoftAuthFlow {
           throw Error('missing titleId in response')
         }
         return token.chain
-      }, () => { this.xbl.forceRefresh = true }, 2)
+      }, () => { this.xbl.forceRefresh = true }, 2, this.options.signal)
     }
   }
 

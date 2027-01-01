@@ -131,6 +131,8 @@ declare module 'prismarine-auth' {
     forceRefresh?: boolean,
     // This allows users to create/view their Xbox profile before continuing to link.
     xboxSignInScreen?: boolean
+    // Optional AbortSignal to cancel pending device-code polling or auth requests
+    signal?: AbortSignal
   }
 
   export enum Titles {
